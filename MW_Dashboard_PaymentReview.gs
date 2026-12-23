@@ -89,10 +89,12 @@ function _mwPrObligation_(id,code,ledger){
   var paid=paidRows.reduce(function(a,r){return a+Math.round(r.amount*100);},0),applied=exempt?0:_mwFpMoney_(tr[3]),recorded=exempt?0:_mwFpMoney_(tr[4]),trackPaid=_mwFpMoney_(tr[5]),base=_mwFpMoney_(f.raw[4]),notes=_mwPrText_(tr[8]),issues=[];
   var settled=/^(PAID|COVERED BY CREDIT)\b/i.test(_mwPrText_(tr[7]))&&recorded===0;
   var deadline=f.raw[9] instanceof Date?Utilities.formatDate(f.raw[9],ss.getSpreadsheetTimeZone(),'yyyy-MM-dd'):'';
-  var expired=deadline&&deadline<Utilities.formatDate(new Date(),'America/Los_Angeles','yyyy-MM-dd');
+  var expired=deadline&&deadline<Utilities.formatDate(new Date(),ss.getSpreadsheetTimeZone(),'yyyy-MM-dd');
   var waived=/LATE_FEE_REVERSED|late fee (?:reversed|waived)|waive[d]? late fee/i.test(notes);
-  var assessed=!waived&&(/late fee/i.test(notes)||/^LATE\b/i.test(_mwPrText_(tr[7]))||recorded+trackPaid+applied>base);
-  var fee=!exempt&&!waived&&(assessed||(!settled&&expired))?500:0;
+  var timelyPaid=paidRows.filter(function(r){return deadline&&r.raw[ledger.map.date] instanceof Date&&Utilities.formatDate(r.raw[ledger.map.date],ss.getSpreadsheetTimeZone(),'yyyy-MM-dd')<=deadline;}).reduce(function(a,r){return a+Math.round(r.amount*100);},0);
+  var assessed=!waived&&(/late fee/i.test(notes)||/^LATE\b/i.test(_mwPrText_(tr[7])));
+  // Excess cash is not evidence of a late fee. Retained timely payments stay paid.
+  var fee=!exempt&&!waived&&timelyPaid<base&&(assessed||(!settled&&expired))?500:0;
   var expected=Math.max(0,base+fee-paid-applied),balance=exempt?0:Math.max(recorded,expected),pendingFee=!assessed&&fee>0;
   if(!exempt&&paid!==trackPaid)issues.push('PAYMENTS total '+(paid/100)+' differs from TRACK paid '+(trackPaid/100));
   if(!exempt&&settled&&paid+applied<base)issues.push('TRACK says paid without enough fund-specific payment or applied credit');
@@ -241,3 +243,4 @@ function _mwPrApply_(p,actor){
   }finally{lock.releaseLock();}
 }
 function _mwPrResume_(p,actor){if(p.confirmed!=='YES')throw Error('Confirm resume');var lock=LockService.getScriptLock();if(!lock.tryLock(15000))throw Error('Payment operation busy');try{var plan=_mwPrLoad_();if(!plan||plan.requestId!==p.requestId)throw Error('Pending request not found');return _mwPrExecute_(plan);}finally{lock.releaseLock();}}
+
