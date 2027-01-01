@@ -226,16 +226,33 @@ function _mwvrDashboardPlans_(input) {
   _mwvrCheckHeaders_(ss.getSheetByName('VOLUNTARY TRACK CLEANUP LOG'),h.log,false);
   var selected=input.memberRows||[];
   if(!Array.isArray(selected)||selected.length>20||selected.some(function(r,i){return typeof r!=='number'||!isFinite(r)||Math.floor(r)!==r||r<2||selected.indexOf(r)!==i;}))throw Error('Choose up to 20 distinct withdrawal request row numbers, starting at row 2.');
-  var rows=requests.getDataRange().getValues(),plans=[],seen={},visited={};
+  var ids=input.memberIds||[],evidence=String(input.evidence||'').trim();
+  if(!Array.isArray(ids)||ids.length>20)throw Error('Enter up to 20 exact member IDs.');
+  ids=ids.map(_mwvrId_);
+  if(ids.some(function(id,i){return !/^MW\d{4}$/.test(id)||ids.indexOf(id)!==i;}))throw Error('Enter distinct member IDs in MW + four-digit format.');
+  if(ids.length&&selected.length)throw Error('Use member IDs or request row numbers, not both.');
+  if(evidence&&!ids.length)throw Error('Enter the member ID for this withdrawal request.');
+  var rows=requests.getDataRange().getValues(),plans=[],seen={},visited={},foundIds={};
   for(var i=1;i<rows.length;i++){
     if(_mwvrId_(rows[i][0])!=='PROCEED'||_mwvrId_(rows[i][5])==='COMPLETED')continue;
     var id=_mwvrId_(rows[i][1]);
     if(seen[id])throw Error('More than one unfinished PROCEED request for '+id+'.');
     seen[id]=true;
     if(selected.length&&selected.indexOf(i+1)<0)continue;
-    visited[i+1]=true;plans.push(_mwvrPlan_(ss,rows[i],i+1));
+    if(ids.length&&ids.indexOf(id)<0)continue;
+    visited[i+1]=true;foundIds[id]=true;plans.push(_mwvrPlan_(ss,rows[i],i+1));
   }
   selected.forEach(function(r){if(!visited[r])throw Error('Request row '+r+' is not an unfinished PROCEED request. Preview only approved, unfinished withdrawals.');});
+  ids.forEach(function(id){
+    if(foundIds[id])return;
+    if(!evidence)throw Error(id+': enter a short reference to the member’s withdrawal request.');
+    var dateText=String(input.start||'');
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(dateText))throw Error('Request date is missing. Re-select Voluntary membership withdrawal.');
+    var received=new Date(dateText+'T12:00:00Z');
+    if(isNaN(received.getTime())||received.toISOString().slice(0,10)!==dateText)throw Error('Invalid withdrawal request date.');
+    var virtual=['PROCEED',id,'',received,evidence,'NEW','','Entered through Admin Tools',''];
+    var newPlan=_mwvrPlan_(ss,virtual,0);newPlan.createRequest=true;plans.push(newPlan);
+  });
   if(!plans.length)throw Error('No unfinished PROCEED withdrawals to process. Completed requests are skipped.');
   if(plans.length>20)throw Error('More than 20 approved withdrawals; enter up to 20 request row numbers for this batch.');
   return plans;
@@ -243,7 +260,7 @@ function _mwvrDashboardPlans_(input) {
 function _mwvrDashboardPlan_(input) {
   var plans=_mwvrDashboardPlans_(input);
   var members=plans.map(function(p){return {
-    requestRow:p.requestRow,memberId:p.id,name:p.name,trackCount:p.trackCount,fundCount:p.fundCount,
+    requestRow:p.requestRow,newRequest:!!p.createRequest,memberId:p.id,name:p.name,trackCount:p.trackCount,fundCount:p.fundCount,
     retainedTracks:p.retainedTracks,retainedFundRows:p.retainedFundRows,pendingAmount:p.pendingAmount,
     targets:p.ops.map(function(o){return {sheet:o.sheet,row:o.row,kind:o.kind};})
   };});
@@ -252,22 +269,27 @@ function _mwvrDashboardPlan_(input) {
 }
 function _mwvrDashboardApply_(plan) {
   var ss=_mwvrBook_(),requests=ss.getSheetByName('VOLUNTARY REMOVAL REQUESTS');
-  var shown=plan.details.voluntaryRequests,rows=shown.map(function(p){return p.requestRow;});
-  var plans=_mwvrDashboardPlans_({memberRows:rows}),results=[],start=Date.now();
+  var shown=plan.details.voluntaryRequests;
+  var plans=_mwvrDashboardPlans_(plan.input||{memberRows:shown.map(function(p){return p.requestRow;})}),results=[],start=Date.now();
   if(!_mwvrSame_(plans.map(function(p){return p.id;}),shown.map(function(p){return p.memberId;})))throw Error('Selected withdrawal identities changed; preview again.');
   plans.forEach(function(p){
     if(Date.now()-start>180000){results.push({memberId:p.id,name:p.name,status:'NOT STARTED',message:'Time limit approaching. Preview the remaining unfinished requests.'});return;}
     try{
       // Earlier member deletions can shift MEMBERS row numbers. Re-plan this
       // same request by exact ID immediately before applying its cleanup.
+      if(p.createRequest){
+        p.requestRow=requests.getLastRow()+1;
+        var created=p.request.slice();created[2]=p.name;
+        requests.getRange(p.requestRow,1,1,9).setValues([created]);SpreadsheetApp.flush();
+      }
       var fresh=requests.getRange(p.requestRow,1,1,9).getValues()[0];
       var current=_mwvrPlan_(ss,fresh,p.requestRow);
       var note=_mwvrApplyPlan_(ss,requests,current);
       results.push({memberId:p.id,name:p.name,status:'COMPLETED',message:note});
     }catch(err){
       var message=String(err.message||err);
-      requests.getRange(p.requestRow,6).setValue('ERROR — RETRY SAME REQUEST');
-      requests.getRange(p.requestRow,8).setValue(String(p.request[7]||'')+'\nCleanup stopped: '+message);
+      if(p.requestRow>0){requests.getRange(p.requestRow,6).setValue('ERROR — RETRY SAME REQUEST');
+      requests.getRange(p.requestRow,8).setValue(String(p.request[7]||'')+'\nCleanup stopped: '+message);}
       results.push({memberId:p.id,name:p.name,status:'ERROR',message:message+' After resolving the cause, preview this unfinished request again.'});
     }
   });
