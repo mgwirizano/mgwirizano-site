@@ -4,7 +4,8 @@ Adds a distinct “Voluntary membership withdrawal” task to Guided administrat
 
 ## Behavior
 
-- Uses unfinished PROCEED rows from VOLUNTARY REMOVAL REQUESTS. Enter optional request row numbers to select a batch; the maximum is 20. Completed requests are skipped.
+- Enter the member ID and a short reference to their own withdrawal request. Name and request date are filled automatically. Preview creates no request; confirmation records and completes it in VOLUNTARY REMOVAL REQUESTS. No manual spreadsheet entry is needed.
+- With member IDs and reference blank, processes existing unfinished PROCEED requests (maximum 20). Completed requests are skipped.
 - Preview shows the affected members, exact pending TRACK/FUND rows and retained history counts. Preview performs no writes.
 - Explicit confirmation uses the existing authenticated `fp_admin_preview` / `fp_admin_apply` flow, source-data hash and repeat-protected action audit.
 - Archives MEMBERS before removing a member. Pending TRACK rows are archived and cleared. Partial-payment cash remains in FUND/PAYMENTS; its pending TRACK record is retained in the cleanup archive.
@@ -45,6 +46,7 @@ No existing request becomes PROCEED automatically. Do not create duplicate funct
 - JavaScript syntax check.
 - Mock workbook tests: exact member matching; preview has zero writes; all numbered funds including 014; member archive; pending/partial tracker and unpaid placeholder cleanup; paid/credit/exempt/negative history retained; PAYMENTS and FUNDS unchanged; existing request/log updates; completed/HOLD skip; repeated apply; interrupted-run resume.
 - Integration with existing Admin/Actions modules: explicit confirmation, stale preview rejection before writes, duplicate confirmation receipt, and dashboard delegation.
-- Frontend: voluntary task/input mapping, escaped names and exact target rows in the preview.
+- Frontend: direct member-ID/reference input mapping, escaped names and exact target rows in the preview.
+- New request creation: zero-write preview; automatic name/date/status/reference; confirmation records and completes the existing-tab request; financial history retained.
 
 No production workbook was changed by these tests. This branch does not deploy itself to Apps Script.
