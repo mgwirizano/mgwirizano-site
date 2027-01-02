@@ -493,11 +493,11 @@ table.member-table { width:100%;border-collapse:collapse;font-size:13px; }
   <div class="modal" style="width:520px">
     <div class="modal-header">
       <div class="modal-title">Split Payment</div>
-      <div class="modal-sub">One Zelle payment, divided across multiple members</div>
+      <div class="modal-sub">One received payment, allocated to funds or member credit</div>
     </div>
     <div class="modal-body">
       <div style="background:rgba(214,139,12,0.1);border:1px solid rgba(214,139,12,0.3);border-radius:8px;padding:12px;margin-bottom:14px;font-size:12px;color:#f0c050;">
-        ⚠ Use this when one Zelle transfer covers 2 or more members. Choose a funeral fund, registration, or prepaid credit for each share. Credit splits use the original received payment and a verified preview.
+        Use this for one lump-sum payment covering one or more members. Choose a fund, registration, or Member credit for each share. A credit balance can be the full payment or the remaining amount.
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">
         <div><label style="font-size:11px;color:var(--text2);text-transform:uppercase;letter-spacing:1px;display:block;margin-bottom:4px;">Sender name</label>
@@ -514,10 +514,11 @@ table.member-table { width:100%;border-collapse:collapse;font-size:13px; }
       <div id="split-entries"></div>
       <button class="btn-cancel" style="width:100%;margin-bottom:10px" onclick="addSplitEntry()">+ Add allocation</button>
       <div id="sp-credit-tools" hidden style="border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:10px;font-size:12px">
-        <div style="color:var(--text);font-weight:bold;margin-bottom:6px">Prepaid credit — verify original payment</div>
-        <p style="color:var(--text2);margin:0 0 8px;line-height:1.5">Use the sender, original receipt date, total and memo exactly as recorded in PAYMENTS. The dashboard finds the unresolved Zelle payment. Enter its row number if there is more than one match. Add separate rows for fund contributions and remaining credit; settle all verified outstanding funeral funds before leaving credit.</p>
-        <label for="sp-source-row" style="font-size:10px;color:var(--text2);text-transform:uppercase;display:block;margin-bottom:4px">PAYMENTS review row (optional)</label>
-        <input id="sp-source-row" type="number" min="2" step="1" placeholder="Auto-match original Zelle payment" style="width:100%;padding:8px 10px;background:var(--card2);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:12px;">
+        <div style="color:var(--text);font-weight:bold;margin-bottom:6px">Member credit — verify receipt</div>
+        <p style="color:var(--text2);margin:0 0 8px;line-height:1.5">Use the original bank sender, date, total and memo. An existing review row is reused automatically. If the payment is not in PAYMENTS, verify the receipt below. Allocate outstanding funeral contributions before storing the remainder as member credit.</p>
+        <label for="sp-source-row" style="font-size:10px;color:var(--text2);text-transform:uppercase;display:block;margin-bottom:4px">Original PAYMENTS review row (optional)</label>
+        <input id="sp-source-row" type="number" min="2" step="1" placeholder="Leave blank to find receipt or record new cash" style="width:100%;padding:8px 10px;background:var(--card2);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:12px;">
+        <label style="display:flex;gap:8px;align-items:flex-start;margin-top:10px;color:var(--text2);line-height:1.5"><input id="sp-verified-receipt" type="checkbox" style="margin-top:3px;accent-color:var(--gmid)"> <span>I verified the actual bank transfer. If no existing payment matches, record this as a new received payment (not a second deposit).</span></label>
       </div>
       <div id="split-balance" style="font-size:12px;padding:8px 12px;border-radius:8px;margin-bottom:10px;display:none"></div>
       <div id="sp-result" role="status" aria-live="polite" style="font-size:12px;min-height:18px;margin-bottom:6px;white-space:pre-wrap;overflow-wrap:anywhere"></div>
@@ -1863,9 +1864,8 @@ function submitCloseFund() {
 
 // ── SPLIT PAYMENT — one Zelle transfer, applied to several ───
 // members. Existing non-credit splits retain the manual_payment route.
-// Any CREDIT destination instead uses the source-linked, journaled
-// Payment Review ALLOCATE preview/apply route. Never send CREDIT to
-// manual_payment or record a second standalone cash deposit.
+// Any CREDIT destination uses the journaled SPLIT_RECEIVED preview/apply
+// route, with or without an existing review row. No credit uses manual_payment.
 let splitEntryCount = 0;
 let spCreditPreview = null, spCreditBusy = false, spCreditLocked = false, spCreditComplete = false, spLegacyBusy = false;
 function spHasCredit() {
@@ -1906,7 +1906,7 @@ function spMemoText(value) {
 }
 function spReadForm() {
   const read=id=>document.getElementById(id).value.trim();
-  return {sender:read('sp-sender'),memo:read('sp-memo'),date:read('sp-date'),total:read('sp-total'),sourceRow:read('sp-source-row'),
+  return {sender:read('sp-sender'),memo:read('sp-memo'),date:read('sp-date'),total:read('sp-total'),sourceRow:read('sp-source-row'),verified:document.getElementById('sp-verified-receipt').checked?'YES':'NO',
     entries:Array.from(document.querySelectorAll('#split-entries .split-entry-row')).map(r=>({
       memberId:r.querySelector('.sp-mid').value.trim().toUpperCase(),amount:r.querySelector('.sp-amt').value.trim(),fundCode:r.querySelector('.sp-fund').value
     }))};
@@ -1923,55 +1923,9 @@ function spValidateCreditForm(form) {
     if(seen.has(key))throw Error('Combine duplicate allocations for '+e.memberId+' / '+e.fundCode+'.');
     seen.add(key);return {memberId:e.memberId,fundCode:e.fundCode,amount:cents/100};
   });
-  if(!allocations.some(a=>a.fundCode==='CREDIT'))throw Error('Select Prepaid funeral credit for at least one allocation.');
+  if(!allocations.some(a=>a.fundCode==='CREDIT'))throw Error('Select Member credit for at least one allocation.');
   if(allocations.reduce((sum,a)=>sum+Math.round(a.amount*100),0)!==total)throw Error('All fund, registration and credit allocations must total exactly '+fpMoney(total/100)+'.');
   return allocations;
-}
-function spSameSource(row,form) {
-  return !!row&&String(row.date||'').slice(0,10)===form.date&&
-    spIdentityText(row.sender)===spIdentityText(form.sender)&&spMemoText(row.memo)===spMemoText(form.memo);
-}
-async function spFindCreditSource(form) {
-  // Search the existing feed, not the bank email directly. The server's
-  // source row must still be eligible and the exact bank amount preserved.
-  const found=await fpCall('fp_review_feed',{query:form.sender,day:form.date,offset:0,sortBy:'date',sortDirection:'DESC',reviewOnly:'NO'},{fresh:true});
-  if(found.pendingAction)throw Error('An unfinished approved payment exists: '+found.pendingAction+'. Resume it in Contribution payments before starting another allocation.');
-  if(Number(found.total)>(found.payments||[]).length)throw Error('Too many matching payments to verify safely. Use Contribution payments to inspect the original source and any prior posting.');
-  const matches=(found.payments||[]).filter(r=>spSameSource(r,form));
-  if(matches.some(r=>r.allocated))throw Error('A posted payment with this sender, date and memo already exists. Reconcile the original payment before applying anything again.');
-  const candidates=matches.filter(r=>r.canAllocate&&!r.allocated&&spCents(r.amount)===spCents(form.total));
-  let row;
-  if(form.sourceRow){
-    const exact=await fpCall('fp_review_source',{sourceRow:Number(form.sourceRow)});
-    row=exact.payment;
-    if(!row||Number(row.row)!==Number(form.sourceRow)||!spSameSource(row,form)||spCents(row.amount)!==spCents(form.total)||!row.canAllocate||row.allocated)throw Error('The selected PAYMENTS row is not an unresolved match for the sender, date, memo and total.');
-    if(matches.some(r=>Number(r.row)!==Number(row.row)))throw Error('Another matching payment row exists. Resolve the duplicate review records before splitting.');
-  }else{
-    if(candidates.length!==1||matches.length!==1)throw Error(candidates.length?'More than one source record matches. Verify the original PAYMENTS review row.':'No unresolved PAYMENTS row matches the original sender, date, memo and total. Use the recorded Zelle review payment; do not create a new cash payment here.');
-    row=candidates[0];
-  }
-  return row;
-}
-async function spVerifyCreditDestinations(allocations) {
-  const credits=allocations.filter(a=>a.fundCode==='CREDIT'),profiles={};
-  for(const credit of credits){
-    const d=await fpCall('fp_review_profile',{memberId:credit.memberId},{fresh:true});
-    if(d.memberId!==credit.memberId||!Array.isArray(d.obligations)||!Number.isFinite(d.availableCredit)||d.availableCredit<0)throw Error('Cannot verify the available credit and fund obligations of '+credit.memberId+'.');
-    // Manual choice is explicit, not a guessed automatic distribution.
-    // The oldest-first policy means no unpaid verified funeral obligation
-    // may be left behind when cash is added to available credit.
-    for(const o of d.obligations){
-      if(/^(EXEMPT|NOT APPLICABLE)$/i.test(String(o.status||'')))continue;
-      if(/^(DRAFT|CANCELLED|CANCELED|UPCOMING)$/i.test(String(o.fundStatus||'')))continue;
-      if(/^REVIEW$/i.test(o.status)||typeof o.balance!=='number'||!Number.isFinite(o.balance)||o.balance<0)throw Error(credit.memberId+' '+o.fundCode+' has an unverified balance. Review it before adding credit.');
-      if(o.balance>0&&(o.lateFeePending||Number(o.lateFee)>0))throw Error(credit.memberId+' '+o.fundCode+' has a late-fee balance. Settle it using the existing fee workflow before adding credit.');
-      const proposed=allocations.find(a=>a.memberId===credit.memberId&&a.fundCode===o.fundCode);
-      const due=Math.round(o.balance*100),allocated=proposed?Math.round(proposed.amount*100):0;
-      if(allocated<due)throw Error(credit.memberId+' still owes '+fpMoney((due-allocated)/100)+' for '+o.fundCode+'. Allocate the outstanding amount before adding prepaid credit.');
-    }
-    profiles[credit.memberId]=d;
-  }
-  return profiles;
 }
 async function spPreviewCreditSplit(form) {
   if(spCreditBusy||spCreditLocked||spCreditComplete)return;
@@ -1981,35 +1935,35 @@ async function spPreviewCreditSplit(form) {
   spSetResult('Checking the original payment and each credit recipient’s fund balances…');
   try{
     const allocations=spValidateCreditForm(form);
-    const source=await spFindCreditSource(form);
-    const profiles=await spVerifyCreditDestinations(allocations);
-    const payload={requestId:crypto.randomUUID(),mode:'ALLOCATE',sourceRow:Number(source.row),allocations};
-    const d=await fpCall('fp_review_preview',payload);
-    if(d.alreadyRecorded||!d.previewToken||!d.input||!Array.isArray(d.plan?.allocations)||Number(d.plan.sourceAmount)!==Number(source.amount))throw Error(d.message||'The verified preview was not returned. No allocation has been applied.');
-    // Confirm that the server preview represents precisely the allocations.
+    const payload={requestId:'manual-credit-'+crypto.randomUUID(),mode:'SPLIT_RECEIVED',sourceRow:Number(form.sourceRow)||0,
+      received:{sender:form.sender,date:form.date,memo:form.memo,total:spCents(form.total)/100,verified:form.verified},allocations};
+    let d;
+    try{d=await fpCall('fp_review_preview',payload);}
+    catch(err){if(/Invalid action|Unknown payment review action|Unknown payout action/i.test(err.message||''))throw Error('The dashboard is updated. Install Payment Review Addon - Manual Lump Sum Credit.gs and redeploy the same Apps Script web app to activate this feature. No payment was recorded.');throw err;}
+    const source=d.plan?.receivedSource;
+    if(d.alreadyRecorded||!d.previewToken||!d.input||!source||!Array.isArray(d.plan?.allocations)||Number(d.plan.sourceAmount)!==spCents(form.total)/100)throw Error(d.message||'The verified preview was not returned. No allocation has been applied.');
     const planned=d.plan.allocations.map(a=>[a.memberId,a.fundCode,Math.round(a.amount*100)]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
     const intended=allocations.map(a=>[a.memberId,a.fundCode,Math.round(a.amount*100)]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
     if(JSON.stringify(planned)!==JSON.stringify(intended))throw Error('Server preview differs from the requested allocations. Do not apply.');
-    const actualCreditTargets=(d.plan.targets||[]).filter(t=>t.sheet==='MEMBERS'&&Number(t.column)===19).map(t=>[Math.round(Number(t.before?.[0]?.[0])*100),Math.round(Number(t.after?.[0]?.[0])*100)]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
-    const expectedCreditTargets=allocations.filter(a=>a.fundCode==='CREDIT').map(a=>[Math.round(profiles[a.memberId].availableCredit*100),Math.round(profiles[a.memberId].availableCredit*100)+Math.round(a.amount*100)]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
-    if(JSON.stringify(actualCreditTargets)!==JSON.stringify(expectedCreditTargets))throw Error('Credit balances changed during verification. Preview again before confirming.');
     if(JSON.stringify(spReadForm())!==snapshot)throw Error('Form changed while verifying. Preview again.');
-    spCreditPreview={snapshot,input:d.input,token:d.previewToken};
+    spCreditPreview={snapshot,input:d.input,token:d.previewToken,source};
     const details=d.plan.allocations.map(a=>{
       if(a.fundCode==='CREDIT'){
-        const before=profiles[a.memberId].availableCredit;
-        return a.memberId+' — Prepaid credit +'+fpMoney(a.amount)+' (available: '+fpMoney(before)+' → '+fpMoney(before+a.amount)+')';
+        if(!Number.isFinite(a.previousCredit)||!Number.isFinite(a.newCredit))throw Error('Server did not return verified credit balances.');
+        return a.memberId+' — Member credit +'+fpMoney(a.amount)+' (available: '+fpMoney(a.previousCredit)+' → '+fpMoney(a.newCredit)+')';
       }
       return a.memberId+' — '+a.fundCode+' '+fpMoney(a.amount)+(a.newBalance!==undefined?' (remaining '+fpMoney(a.newBalance)+')':'');
     });
-    spSetResult('Verified PAYMENTS row '+source.row+' · '+fpMoney(source.amount)+'\n'+details.join('\n')+'\nPreview only. Confirm to allocate this existing cash payment once.');
+    const heading=(source.existing?'Verified existing PAYMENTS row '+source.row:'New verified received payment')+' · '+source.date+' · '+fpMoney(source.amount);
+    const dateWarning=source.date!==form.date?'\nUsing the original receipt date from PAYMENTS instead of the date entered.':'';
+    spSetResult(heading+dateWarning+'\n'+details.join('\n')+'\nPreview only. Confirm to allocate '+(source.existing?'the existing receipt':'the verified new cash receipt')+' once.');
   }catch(e){spCreditPreview=null;spSetResult(e.message||String(e),true);}
   finally{spCreditBusy=false;ftBusy=false;spFreezeForm(false);spUpdateCreditControls();}
 }
 async function spApplyCreditSplit() {
   if(spCreditBusy||spCreditComplete||!spCreditPreview)return;
   if(!spCreditLocked&&JSON.stringify(spReadForm())!==spCreditPreview.snapshot){spInvalidate();return;}
-  if(!spCreditLocked&&!confirm('Apply this verified split, including prepaid credit, to the original Zelle payment? No second cash payment will be recorded.'))return;
+  if(!spCreditLocked&&!confirm(spCreditPreview.source.existing?'Allocate the existing received payment only once?':'Record this verified received payment and add the displayed member credit? Confirm that this bank transfer has not already been posted.'))return;
   const preview=spCreditPreview;
   spCreditBusy=true;spCreditLocked=true;ftBusy=true;spFreezeForm(true);
   const btn=document.getElementById('sp-submit-btn');btn.disabled=true;btn.textContent='Applying…';
@@ -2018,7 +1972,7 @@ async function spApplyCreditSplit() {
     const d=await fpCall('fp_review_apply',{...preview.input,previewToken:preview.token,confirmed:'YES'});
     if(!d||d.status!=='ok')throw Error(d?.message||'Payment outcome could not be verified.');
     spCreditComplete=true;spCreditLocked=false;spCreditPreview=null;
-    spSetResult('✓ '+(d.message||'Split payment recorded.')+'\nOriginal PAYMENTS row '+preview.input.sourceRow+' resolved. Refresh member profiles to verify available credit.');
+    spSetResult('✓ '+(d.message||'Split payment recorded.')+'\n'+(preview.source.existing?'Original PAYMENTS row '+preview.source.row+' resolved.':'Verified new receipt recorded once.')+' Refresh member profiles to verify available credit.');
     showToast('✓ Verified split payment applied',7000);
     if(typeof mwMemberCache!=='undefined')mwMemberCache.clear();
   }catch(e){
@@ -2031,7 +1985,7 @@ async function spApplyCreditSplit() {
 
 function populateSplitEntryFunds(sel) {
   const funds = (dashData && dashData.activeFunds) || [];
-  sel.innerHTML = funds.map(f => `<option value="${fpEscape(f.code)}">${fpEscape(f.code)} — ${fpEscape(f.deceased)}</option>`).join('') + '<option value="REG">Registration</option><option value="CREDIT">Prepaid funeral credit</option>';
+  sel.innerHTML = funds.map(f => `<option value="${fpEscape(f.code)}">${fpEscape(f.code)} — ${fpEscape(f.deceased)}</option>`).join('') + '<option value="REG">Registration</option><option value="CREDIT">Member credit (future funds)</option>';
 }
 
 function addSplitEntry() {
@@ -2087,6 +2041,7 @@ function openSplitModal() {
   if(spCreditBusy||spCreditLocked||spLegacyBusy){document.getElementById('split-modal').classList.add('open');return;}
   spCreditPreview=null;spCreditComplete=false;spCreditLocked=false;spFreezeForm(false);
   document.getElementById('sp-source-row').value='';
+  document.getElementById('sp-verified-receipt').checked=false;
   document.getElementById('sp-sender').value = '';
   document.getElementById('sp-total').value = '';
   document.getElementById('sp-memo').value = '';
@@ -2104,7 +2059,7 @@ function closeSplitModal() {
   if(spCreditLocked)showToast('Unconfirmed approval preserved. Reopen Split Payment to retry the same request or resume in Contribution payments.',7000);
   document.getElementById('split-modal').classList.remove('open');
 }
-['sp-sender','sp-total','sp-date','sp-memo','sp-source-row'].forEach(id=>{
+['sp-sender','sp-total','sp-date','sp-memo','sp-source-row','sp-verified-receipt'].forEach(id=>{
   const el=document.getElementById(id);
   el.addEventListener('input',spInvalidate);
   el.addEventListener('change',spInvalidate);
